@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Logistics IQ — Live Shipment Tracker</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
+<style>
+  :root {
+    --bg:      #080e18;
+    --surface: #0d1524;
+    --border:  #1a2740;
+    --text:    #e2eaf6;
+    --muted:   #4a6380;
+    --accent:  #00c8ff;
+    --green:   #00e5a0;
+    --red:     #ff4560;
+    --orange:  #ff8c42;
+    --yellow:  #fbbf24;
+    --purple:  #a78bfa;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; overflow:hidden; background:var(--bg); font-family:'Syne',sans-serif; color:var(--text); }
+
+  /* ── LAYOUT ── */
+  .app { display:flex; flex-direction:column; height:100vh; }
+
+  /* ── HEADER ── */
+  header {
+    padding:10px 20px;
+    background:var(--surface);
+    border-bottom:1px solid var(--border);
+    display:flex; align-items:center; justify-content:space-between;
+    flex-shrink:0;
+    background: linear-gradient(90deg, #0d1524 0%, #0a1828 100%);
+  }
+  .logo { display:flex; align-items:center; gap:10px; }
+  .logo-icon { font-size:22px; }
+  .logo h1 { font-size:16px; font-weight:800; letter-spacing:-0.3px; }
+  .logo h1 span { color:var(--accent); }
+  .logo p { font-size:10px; color:var(--muted); font-family:'JetBrains Mono',monospace; }
+  .header-right { display:flex; align-items:center; gap:12px; }
+  .live-badge {
+    display:flex; align-items:center; gap:6px;
+    background:rgba(0,229,160,.1); border:1px solid rgba(0,229,160,.3);
+    padding:4px 10px; border-radius:20px; font-size:11px; color:var(--green);
+    font-family:'JetBrains Mono',monospace;
+  }
+  .live-dot {
+    width:7px; height:7px; border-radius:50%; background:var(--green);
+    animation: pulse 1.5s infinite;
+  }
+  @keyframes pulse {
+    0%,100% { opacity:1; transform:scale(1); }
+    50%      { opacity:.4; transform:scale(1.3); }
+  }
+  .refresh-info { font-size:10px; color:var(--muted); font-family:'JetBrains Mono',monospace; }
+
+  /* ── STAT BAR ── */
+  .stat-bar {
+    display:flex; gap:1px; flex-shrink:0;
+    background:var(--border);
+  }
+  .stat {
+    flex:1; padding:8px 16px;
+    background:var(--surface);
+    display:flex; align-items:center; gap:10px;
+  }
+  .stat-icon { font-size:18px; }
+  .stat-val { font-size:20px; font-weight:800; line-height:1; }
+  .stat-label { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.8px; margin-top:2px; }
+
+  /* ── MAIN ── */
+  .main { display:flex; flex:1; overflow:hidden; }
+
+  /* ── MAP ── */
+  #map {
+    flex:1;
+    background:#0a1220;
+  }
+
+  /* ── SIDEBAR ── */
+  .sidebar {
+    width:300px; flex-shrink:0;
+    background:var(--surface);
+    border-left:1px solid var(--border);
+    display:flex; flex-direction:column;
+    overflow:hidden;
+  }
+  .sidebar-head {
+    padding:12px 16px;
+    border-bottom:1px solid var(--border);
+    font-size:11px; font-weight:700;
+    text-transform:uppercase; letter-spacing:1.5px; color:var(--muted);
+    display:flex; justify-content:space-between; align-items:center;
+  }
+  .count-badge {
+    background:rgba(0,200,255,.15); color:var(--accent);
+    font-size:10px; padding:2px 8px; border-radius:10px;
+    font-family:'JetBrains Mono',monospace;
+  }
+  .shipment-list { flex:1; overflow-y:auto; }
+  .shipment-list::-webkit-scrollbar { width:4px; }
+  .shipment-list::-webkit-scrollbar-track { background:transparent; }
+  .shipment-list::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+  .ship-item {
+    padding:10px 16px;
+    border-bottom:1px solid rgba(255,255,255,.04);
+    cursor:pointer; transition:.15s;
+    display:flex; align-items:center; gap:10px;
+  }
+  .ship-item:hover { background:rgba(255,255,255,.03); }
+  .ship-item.active { background:rgba(0,200,255,.06); border-left:3px solid var(--accent); }
+  .ship-truck { font-size:18px; flex-shrink:0; }
+  .ship-info { flex:1; min-width:0; }
+  .ship-id { font-size:12px; font-weight:700; font-family:'JetBrains Mono',monospace; color:var(--text); }
+  .ship-route { font-size:10px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; }
+  .ship-meta { display:flex; gap:6px; margin-top:4px; align-items:center; }
+  .status-pill {
+    font-size:9px; font-weight:700; padding:1px 7px; border-radius:10px;
+    text-transform:uppercase; letter-spacing:.5px;
+  }
+  .delay-tag { font-size:10px; font-family:'JetBrains Mono',monospace; color:var(--muted); }
+
+  /* ── DETAIL PANEL ── */
+  .detail-panel {
+    border-top:1px solid var(--border);
+    padding:14px 16px;
+    background:#080e18;
+    flex-shrink:0;
+  }
+  .detail-panel h4 { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:1px; margin-bottom:10px; }
+  .detail-row { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,.04); font-size:11px; }
+  .detail-row:last-child { border-bottom:none; }
+  .detail-key { color:var(--muted); }
+  .detail-val { color:var(--text); font-family:'JetBrains Mono',monospace; font-weight:600; }
+
+  /* ── LEAFLET DARK TILES OVERRIDE ── */
+  .leaflet-tile { filter: brightness(0.45) saturate(0.6) hue-rotate(180deg); }
+  .leaflet-container { background:#050b14; }
+
+  /* ── TRUCK MARKER ── */
+  .truck-marker {
+    display:flex; align-items:center; justify-content:center;
+    width:36px; height:36px; border-radius:50%;
+    border:2.5px solid rgba(255,255,255,.3);
+    font-size:18px;
+    box-shadow: 0 0 12px rgba(0,0,0,.6);
+    transition: all 2s ease;
+    cursor:pointer;
+    position:relative;
+  }
+  .truck-marker.status-in-transit     { background:rgba(0,200,255,.25); border-color:#00c8ff; }
+  .truck-marker.status-delayed         { background:rgba(255,69,96,.25);  border-color:#ff4560; }
+  .truck-marker.status-out-for-delivery{ background:rgba(0,229,160,.25);  border-color:#00e5a0; }
+  .truck-marker.status-at-hub          { background:rgba(251,191,36,.25);  border-color:#fbbf24; }
+  .truck-marker.status-attempted       { background:rgba(255,140,66,.25);  border-color:#ff8c42; }
+
+  /* pulse ring on delayed trucks */
+  .truck-marker.status-delayed::after {
+    content:'';
+    position:absolute; inset:-6px;
+    border-radius:50%; border:2px solid #ff4560;
+    animation: ring-pulse 1.5s infinite;
+  }
+  @keyframes ring-pulse {
+    0%   { transform:scale(1); opacity:.8; }
+    100% { transform:scale(1.6); opacity:0; }
+  }
+
+  /* ── TRAIL LINE ── */
+  /* handled via leaflet polyline */
+
+  /* ── POPUP ── */
+  .leaflet-popup-content-wrapper {
+    background:#0d1524 !important;
+    border:1px solid #1a2740 !important;
+    border-radius:10px !important;
+    box-shadow:0 8px 32px rgba(0,0,0,.8) !important;
+    color:#e2eaf6 !important;
+    font-family:'Syne',sans-serif !important;
+    padding:0 !important;
+  }
+  .leaflet-popup-tip { background:#1a2740 !important; }
+  .leaflet-popup-content { margin:0 !important; width:240px !important; }
+  .popup-inner { padding:14px; }
+  .popup-head { display:flex; align-items:center; gap:8px; margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid #1a2740; }
+  .popup-head .truck-icon { font-size:20px; }
+  .popup-head .ship-id { font-size:13px; font-weight:800; font-family:'JetBrains Mono',monospace; color:#00c8ff; }
+  .popup-head .ship-status { font-size:10px; color:#4a6380; margin-top:2px; }
+  .popup-row { display:flex; justify-content:space-between; font-size:11px; padding:3px 0; }
+  .popup-row .k { color:#4a6380; }
+  .popup-row .v { color:#e2eaf6; font-family:'JetBrains Mono',monospace; font-weight:600; }
+  .popup-delay { margin-top:8px; padding:6px 10px; border-radius:6px; font-size:11px; font-weight:700; text-align:center; }
+
+  /* ── BOTTOM TICKER ── */
+  .ticker {
+    background:rgba(0,200,255,.06);
+    border-top:1px solid var(--border);
+    padding:6px 16px;
+    font-size:10px; font-family:'JetBrains Mono',monospace;
+    color:var(--muted); flex-shrink:0;
+    white-space:nowrap; overflow:hidden;
+    position:relative;
+  }
+  .ticker-inner {
+    display:inline-block;
+    animation: ticker-scroll 40s linear infinite;
+  }
+  @keyframes ticker-scroll {
+    0%   { transform: translateX(100vw); }
+    100% { transform: translateX(-100%); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- HEADER -->
+  <header>
+    <div class="logo">
+      <span class="logo-icon">🚚</span>
+      <div>
+        <h1>Logistics <span>IQ</span> — Live Tracker</h1>
+        <p>Microsoft Fabric Eventhouse · Real-Time Shipment Movement</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <span class="refresh-info" id="last-refresh">Connecting...</span>
+      <div class="live-badge">
+        <span class="live-dot"></span>
+        LIVE
+      </div>
+    </div>
+  </header>
+
+  <!-- STAT BAR -->
+  <div class="stat-bar">
+    <div class="stat">
+      <span class="stat-icon">🚛</span>
+      <div>
+        <div class="stat-val" id="stat-total" style="color:var(--accent)">—</div>
+        <div class="stat-label">Live Trucks</div>
+      </div>
+    </div>
+    <div class="stat">
+      <span class="stat-icon">✅</span>
+      <div>
+        <div class="stat-val" id="stat-ontime" style="color:var(--green)">—</div>
+        <div class="stat-label">On Time</div>
+      </div>
+    </div>
+    <div class="stat">
+      <span class="stat-icon">⚠️</span>
+      <div>
+        <div class="stat-val" id="stat-delayed" style="color:var(--red)">—</div>
+        <div class="stat-label">Delayed</div>
+      </div>
+    </div>
+    <div class="stat">
+      <span class="stat-icon">⚡</span>
+      <div>
+        <div class="stat-val" id="stat-speed" style="color:var(--yellow)">—</div>
+        <div class="stat-label">Avg Speed km/h</div>
+      </div>
+    </div>
+    <div class="stat">
+      <span class="stat-icon">⏱</span>
+      <div>
+        <div class="stat-val" id="stat-delay" style="color:var(--orange)">—</div>
+        <div class="stat-label">Avg Delay min</div>
+      </div>
+    </div>
+    <div class="stat">
+      <span class="stat-icon">📦</span>
+      <div>
+        <div class="stat-val" id="stat-otd" style="color:var(--purple)">—</div>
+        <div class="stat-label">OTD %</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN -->
+  <div class="main">
+
+    <!-- MAP -->
+    <div id="map"></div>
+
+    <!-- SIDEBAR -->
+    <div class="sidebar">
+      <div class="sidebar-head">
+        Active Shipments
+        <span class="count-badge" id="ship-count">0</span>
+      </div>
+      <div class="shipment-list" id="shipment-list"></div>
+      <div class="detail-panel" id="detail-panel">
+        <h4>Shipment Detail</h4>
+        <div style="color:var(--muted);font-size:11px;text-align:center;padding:10px 0">
+          Click a shipment to view details
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- TICKER -->
+  <div class="ticker">
+    <span class="ticker-inner" id="ticker-text">Loading live shipment data...</span>
+  </div>
+
+</div>
+
+<script>
+// ══════════════════════════════════════════════════════════════
+//  CONFIGURATION
+//  Update KUSTO_* values to connect to your Fabric Eventhouse
+// ══════════════════════════════════════════════════════════════
+
+const CONFIG = {
+  // ── MODE ─────────────────────────────────────────────────────
+  // true  → pull from Fabric Eventhouse (requires MSAL login)
+  // false → run the built-in simulation (works instantly, no auth)
+  USE_LIVE_DATA: false,
+
+  // ── Fabric Eventhouse ─────────────────────────────────────────
+  KUSTO_CLUSTER:  'https://trd-wr8jusve6arydtawjv.z9.kusto.fabric.microsoft.com',
+  KUSTO_DATABASE: 'Logistics_Eventhouse',
+
+  // ── MSAL (Azure AD) — fill these in to enable live data ───────
+  // Get these from portal.azure.com → App registrations
+  MSAL_CLIENT_ID: '<YOUR_APP_CLIENT_ID>',
+  MSAL_TENANT_ID: '<YOUR_TENANT_ID>',
+
+  // Refresh interval in milliseconds
+  REFRESH_MS: 5000,
+
+  // Map center (USA)
+  MAP_CENTER: [39.5, -98.35],
+  MAP_ZOOM:   4,
+};
+
+// ══════════════════════════════════════════════════════════════
+//  INIT MAP
+// ══════════════════════════════════════════════════════════════
+const map = L.map('map', {
+  center: CONFIG.MAP_CENTER,
+  zoom:   CONFIG.MAP_ZOOM,
+  zoomControl: true,
+  attributionControl: false,
+});
+
+// OpenStreetMap tiles (dark filtered via CSS)
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 18,
+}).addTo(map);
+
+// ══════════════════════════════════════════════════════════════
+//  STATE
+// ══════════════════════════════════════════════════════════════
+const state = {
+  shipments: {},     // { shipmentId: { marker, trail, data, positions[] } }
+  selected:  null,
+};
+
+// ══════════════════════════════════════════════════════════════
+//  WAREHOUSE COORDINATES (origin points for simulation)
+// ══════════════════════════════════════════════════════════════
+const WAREHOUSES = {
+  'WH-Chicago':  [41.8781, -87.6298],
+  'WH-LA':       [34.0522,-118.2437],
+  'WH-NewYork':  [40.7357, -74.1724],
+  'WH-Houston':  [29.7604, -95.3698],
+  'WH-Atlanta':  [33.7490, -84.3880],
+  'WH-Seattle':  [47.6062,-122.3321],
+  'WH-Dallas':   [32.7767, -96.7970],
+  'WH-Miami':    [25.7617, -80.1918],
+};
+
+const DESTINATIONS = [
+  [40.7128, -74.0060],  // New York
+  [41.8781, -87.6298],  // Chicago
+  [34.0522,-118.2437],  // LA
+  [29.7604, -95.3698],  // Houston
+  [33.4484,-112.0740],  // Phoenix
+  [47.6062,-122.3321],  // Seattle
+  [25.7617, -80.1918],  // Miami
+  [39.7392,-104.9903],  // Denver
+  [42.3601, -71.0589],  // Boston
+  [32.7767, -96.7970],  // Dallas
+];
+
+const CARRIERS  = ['FedEx','UPS','DHL','FedEx','UPS'];
+const STATUSES  = ['In Transit','In Transit','In Transit','Delayed','Out for Delivery','At Hub'];
+const DRIVERS   = ['Carlos Rivera','Angela Wu','Brian Mitchell','Fatima Al-Hassan',
+                   'Tom Bradley','Jin Park','Rosa Martinez','James Okafor',
+                   'Sandra Lee','Paul Nguyen','Elena Vasquez','Marcus Thompson'];
+
+// ══════════════════════════════════════════════════════════════
+//  SIMULATION ENGINE
+//  Generates realistic truck movement data when USE_LIVE_DATA=false
+// ══════════════════════════════════════════════════════════════
+const sim = {
+  trucks: [],
+
+  init(n = 15) {
+    const whKeys = Object.keys(WAREHOUSES);
+    for (let i = 0; i < n; i++) {
+      const wh   = whKeys[i % whKeys.length];
+      const orig = WAREHOUSES[wh];
+      const dest = DESTINATIONS[i % DESTINATIONS.length];
+      const t    = Math.random(); // 0=at origin, 1=at dest
+      this.trucks.push({
+        id:      `SHP-${10001 + i}`,
+        origin:  orig,
+        dest:    dest,
+        t:       t,
+        speed:   50 + Math.random() * 60,
+        dt:      0.003 + Math.random() * 0.005,
+        status:  STATUSES[Math.floor(Math.random() * STATUSES.length)],
+        carrier: CARRIERS[Math.floor(Math.random() * CARRIERS.length)],
+        driver:  DRIVERS[i % DRIVERS.length],
+        delay:   Math.random() < 0.35 ? Math.floor(Math.random() * 180) : 0,
+        destCity: ['New York','Chicago','Los Angeles','Houston','Phoenix',
+                   'Seattle','Miami','Denver','Boston','Dallas'][i % 10],
+        priority: ['High','Normal','Normal','Low'][Math.floor(Math.random()*4)],
+        value:   (500 + Math.random() * 14500).toFixed(2),
+        wh:      wh,
+      });
+    }
+  },
+
+  tick() {
+    return this.trucks.map(t => {
+      // Move truck along route
+      t.t = Math.min(1, t.t + t.dt);
+      if (t.t >= 1) {
+        // Reset to new random route
+        t.t      = 0;
+        t.origin = t.dest;
+        t.dest   = DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
+        t.status = STATUSES[Math.floor(Math.random() * STATUSES.length)];
+        t.delay  = Math.random() < 0.3 ? Math.floor(Math.random() * 120) : 0;
+      }
+
+      // Interpolate position with slight road-like wobble
+      const lat = t.origin[0] + (t.dest[0] - t.origin[0]) * t.t
+                  + Math.sin(t.t * Math.PI) * (Math.random() - 0.5) * 0.3;
+      const lon = t.origin[1] + (t.dest[1] - t.origin[1]) * t.t
+                  + Math.sin(t.t * Math.PI) * (Math.random() - 0.5) * 0.3;
+
+      // Determine milestone
+      const milestone =
+        t.t < 0.1 ? 'Picked Up' :
+        t.t < 0.3 ? 'Departed Origin' :
+        t.t < 0.7 ? 'In Transit' :
+        t.t < 0.9 ? 'Out for Delivery' : 'Delivered';
+
+      return {
+        ShipmentId:       t.id,
+        Latitude:         parseFloat(lat.toFixed(6)),
+        Longitude:        parseFloat(lon.toFixed(6)),
+        Status:           t.status,
+        CarrierId:        t.carrier,
+        DriverName:       t.driver,
+        DestinationCity:  t.destCity,
+        OriginWarehouse:  t.wh,
+        DelayMinutes:     t.delay,
+        SpeedKmh:         parseFloat((t.speed * (0.8 + Math.random() * 0.4)).toFixed(1)),
+        Priority:         t.priority,
+        MilestoneReached: milestone,
+        DeclaredValueUsd: t.value,
+        Progress:         Math.round(t.t * 100),
+      };
+    });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════
+//  MSAL AUTH — auto-fetches & refreshes tokens via Azure AD
+// ══════════════════════════════════════════════════════════════
+let _msalInstance = null;
+
+function getMsalInstance() {
+  if (!_msalInstance) {
+    _msalInstance = new msal.PublicClientApplication({
+      auth: {
+        clientId:   CONFIG.MSAL_CLIENT_ID,
+        authority:  `https://login.microsoftonline.com/${CONFIG.MSAL_TENANT_ID}`,
+        redirectUri: window.location.href.split('?')[0],
+      },
+      cache: { cacheLocation: 'sessionStorage' },
+    });
+  }
+  return _msalInstance;
+}
+
+async function getToken() {
+  const msalInstance = getMsalInstance();
+  const scopes = [`${CONFIG.KUSTO_CLUSTER}/.default`];
+
+  // Try silent first (uses cached token)
+  const accounts = msalInstance.getAllAccounts();
+  if (accounts.length > 0) {
+    try {
+      const result = await msalInstance.acquireTokenSilent({ scopes, account: accounts[0] });
+      return result.accessToken;
+    } catch (e) { /* silent failed, fall through to popup */ }
+  }
+
+  // Show login popup
+  const result = await msalInstance.acquireTokenPopup({ scopes });
+  return result.accessToken;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  LIVE DATA FETCH (Fabric Eventhouse via KQL REST API)
+// ══════════════════════════════════════════════════════════════
+async function fetchLiveData() {
+  const kql = `
+    ShipmentTracking
+    | summarize arg_max(EventTime, *) by ShipmentId
+    | where isnotnull(Latitude) and isnotnull(Longitude)
+    | project ShipmentId, Latitude, Longitude,
+              Status, CarrierId, DriverName,
+              DestinationCity, OriginWarehouse,
+              DelayMinutes, SpeedKmh, Priority,
+              MilestoneReached, DeclaredValueUsd
+  `;
+
+  const token = await getToken();
+
+  const requestBody = JSON.stringify({
+    db:  CONFIG.KUSTO_DATABASE,
+    csl: kql,
+  });
+
+  const url = `${CONFIG.KUSTO_CLUSTER}/v2/rest/query`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization':            `Bearer ${token}`,
+      'Content-Type':             'application/json',
+      'x-ms-client-request-id':  `logistics-map-${Date.now()}`,
+    },
+    body: requestBody,
+  });
+
+  if (!resp.ok) throw new Error(`Eventhouse responded HTTP ${resp.status}`);
+  const data = await resp.json();
+
+  // Parse KQL v2 response format
+  const table = data.find(t => t.TableKind === 'PrimaryResult');
+  if (!table) return [];
+
+  const cols = table.Columns.map(c => c.ColumnName);
+  return table.Rows.map(row => {
+    const obj = {};
+    cols.forEach((c, i) => obj[c] = row[i]);
+    return obj;
+  });
+}
+
+// ══════════════════════════════════════════════════════════════
+//  HELPERS
+// ══════════════════════════════════════════════════════════════
+function statusClass(status) {
+  if (!status) return 'status-in-transit';
+  return 'status-' + status.toLowerCase().replace(/\s+/g,'-').replace(/[^a-z-]/g,'');
+}
+
+function statusColor(status) {
+  const map = {
+    'In Transit':         '#00c8ff',
+    'Delayed':            '#ff4560',
+    'Out for Delivery':   '#00e5a0',
+    'At Hub':             '#fbbf24',
+    'Attempted Delivery': '#ff8c42',
+  };
+  return map[status] || '#00c8ff';
+}
+
+function delayColor(delay) {
+  if (delay > 120) return '#ff4560';
+  if (delay > 60)  return '#ff8c42';
+  if (delay > 15)  return '#fbbf24';
+  return '#00e5a0';
+}
+
+function riskTier(delay) {
+  if (delay > 240) return { label:'🔴 Critical', color:'#ff4560' };
+  if (delay > 60)  return { label:'🟠 High',     color:'#ff8c42' };
+  if (delay > 15)  return { label:'🟡 Medium',   color:'#fbbf24' };
+  return               { label:'🟢 On Track',  color:'#00e5a0' };
+}
+
+function truckEmoji(status) {
+  if (status === 'Delayed')            return '🚨';
+  if (status === 'Out for Delivery')   return '📦';
+  if (status === 'At Hub')             return '🏭';
+  if (status === 'Attempted Delivery') return '⚠️';
+  return '🚚';
+}
+
+function createTruckIcon(shipment) {
+  const cls   = statusClass(shipment.Status);
+  const emoji = truckEmoji(shipment.Status);
+  const html  = `<div class="truck-marker ${cls}">${emoji}</div>`;
+  return L.divIcon({ html, className:'', iconSize:[36,36], iconAnchor:[18,18], popupAnchor:[0,-20] });
+}
+
+function buildPopup(s) {
+  const risk = riskTier(s.DelayMinutes || 0);
+  const dc   = delayColor(s.DelayMinutes || 0);
+  return `
+    <div class="popup-inner">
+      <div class="popup-head">
+        <span class="truck-icon">${truckEmoji(s.Status)}</span>
+        <div>
+          <div class="ship-id">${s.ShipmentId}</div>
+          <div class="ship-status">${s.Status}</div>
+        </div>
+      </div>
+      <div class="popup-row"><span class="k">Carrier</span><span class="v">${s.CarrierId}</span></div>
+      <div class="popup-row"><span class="k">Driver</span><span class="v">${s.DriverName}</span></div>
+      <div class="popup-row"><span class="k">Destination</span><span class="v">${s.DestinationCity}</span></div>
+      <div class="popup-row"><span class="k">Speed</span><span class="v">${s.SpeedKmh} km/h</span></div>
+      <div class="popup-row"><span class="k">Priority</span><span class="v">${s.Priority}</span></div>
+      <div class="popup-row"><span class="k">Milestone</span><span class="v">${s.MilestoneReached}</span></div>
+      <div class="popup-row"><span class="k">Value</span><span class="v">$${parseFloat(s.DeclaredValueUsd).toLocaleString()}</span></div>
+      ${s.Progress !== undefined ? `<div class="popup-row"><span class="k">Progress</span><span class="v">${s.Progress}%</span></div>` : ''}
+      <div class="popup-delay" style="background:${dc}22;color:${dc};border:1px solid ${dc}44">
+        ${s.DelayMinutes > 0 ? `⏱ Delayed ${s.DelayMinutes} min — ${risk.label}` : '✅ On Schedule'}
+      </div>
+    </div>`;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  UPDATE MAP MARKERS
+// ══════════════════════════════════════════════════════════════
+function updateMarkers(shipments) {
+  const seen = new Set();
+
+  shipments.forEach(s => {
+    if (!s.Latitude || !s.Longitude) return;
+    const id  = s.ShipmentId;
+    const pos = [s.Latitude, s.Longitude];
+    seen.add(id);
+
+    if (!state.shipments[id]) {
+      // New truck — create marker
+      const marker = L.marker(pos, { icon: createTruckIcon(s) })
+        .addTo(map)
+        .bindPopup(buildPopup(s), { maxWidth:260 })
+        .on('click', () => selectShipment(id));
+
+      // Trail polyline (last 8 positions)
+      const trail = L.polyline([pos], {
+        color:     statusColor(s.Status),
+        weight:    2,
+        opacity:   0.5,
+        dashArray: '4 4',
+      }).addTo(map);
+
+      state.shipments[id] = { marker, trail, data: s, positions: [pos] };
+
+    } else {
+      // Existing truck — SMOOTH MOVE
+      const entry = state.shipments[id];
+      const oldPos = entry.positions[entry.positions.length - 1];
+
+      // Animate marker to new position
+      animateMarker(entry.marker, oldPos, pos, 1800);
+
+      // Update icon (status may have changed)
+      entry.marker.setIcon(createTruckIcon(s));
+      entry.marker.setPopupContent(buildPopup(s));
+
+      // Update trail
+      entry.positions.push(pos);
+      if (entry.positions.length > 8) entry.positions.shift();
+      entry.trail.setLatLngs(entry.positions);
+      entry.trail.setStyle({ color: statusColor(s.Status) });
+
+      entry.data = s;
+    }
+  });
+
+  // Remove trucks no longer in feed
+  Object.keys(state.shipments).forEach(id => {
+    if (!seen.has(id)) {
+      state.shipments[id].marker.remove();
+      state.shipments[id].trail.remove();
+      delete state.shipments[id];
+    }
+  });
+}
+
+// ══════════════════════════════════════════════════════════════
+//  SMOOTH MARKER ANIMATION
+// ══════════════════════════════════════════════════════════════
+function animateMarker(marker, from, to, duration) {
+  const startTime = performance.now();
+  const [lat1, lon1] = from;
+  const [lat2, lon2] = to;
+
+  function step(now) {
+    const elapsed = now - startTime;
+    const t = Math.min(elapsed / duration, 1);
+    // Ease in-out
+    const ease = t < 0.5 ? 2*t*t : -1+(4-2*t)*t;
+    const lat = lat1 + (lat2 - lat1) * ease;
+    const lon = lon1 + (lon2 - lon1) * ease;
+    marker.setLatLng([lat, lon]);
+    if (t < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+// ══════════════════════════════════════════════════════════════
+//  UPDATE SIDEBAR LIST
+// ══════════════════════════════════════════════════════════════
+function updateSidebar(shipments) {
+  const list = document.getElementById('shipment-list');
+  const sorted = [...shipments].sort((a,b) =>
+    (b.DelayMinutes||0) - (a.DelayMinutes||0)
+  );
+
+  list.innerHTML = sorted.map(s => {
+    const color   = statusColor(s.Status);
+    const isActive= state.selected === s.ShipmentId ? 'active' : '';
+    return `
+      <div class="ship-item ${isActive}" onclick="selectShipment('${s.ShipmentId}')">
+        <span class="ship-truck">${truckEmoji(s.Status)}</span>
+        <div class="ship-info">
+          <div class="ship-id">${s.ShipmentId}</div>
+          <div class="ship-route">${s.OriginWarehouse || '—'} → ${s.DestinationCity}</div>
+          <div class="ship-meta">
+            <span class="status-pill" style="background:${color}22;color:${color};border:1px solid ${color}44">
+              ${s.Status}
+            </span>
+            ${s.DelayMinutes > 0
+              ? `<span class="delay-tag" style="color:${delayColor(s.DelayMinutes)}">+${s.DelayMinutes}m</span>`
+              : `<span class="delay-tag" style="color:var(--green)">On time</span>`
+            }
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+
+  document.getElementById('ship-count').textContent = shipments.length;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  SELECT SHIPMENT — zoom map + show detail
+// ══════════════════════════════════════════════════════════════
+function selectShipment(id) {
+  state.selected = id;
+  const entry = state.shipments[id];
+  if (!entry) return;
+
+  // Fly to truck
+  map.flyTo(entry.marker.getLatLng(), 7, { duration: 1.2 });
+  entry.marker.openPopup();
+
+  // Update detail panel
+  const s = entry.data;
+  const risk = riskTier(s.DelayMinutes || 0);
+  document.getElementById('detail-panel').innerHTML = `
+    <h4>${truckEmoji(s.Status)} ${s.ShipmentId}</h4>
+    <div class="detail-row"><span class="detail-key">Carrier</span><span class="detail-val">${s.CarrierId}</span></div>
+    <div class="detail-row"><span class="detail-key">Driver</span><span class="detail-val">${s.DriverName}</span></div>
+    <div class="detail-row"><span class="detail-key">Destination</span><span class="detail-val">${s.DestinationCity}</span></div>
+    <div class="detail-row"><span class="detail-key">Status</span>
+      <span class="detail-val" style="color:${statusColor(s.Status)}">${s.Status}</span></div>
+    <div class="detail-row"><span class="detail-key">Milestone</span><span class="detail-val">${s.MilestoneReached}</span></div>
+    <div class="detail-row"><span class="detail-key">Speed</span><span class="detail-val">${s.SpeedKmh} km/h</span></div>
+    <div class="detail-row"><span class="detail-key">Delay</span>
+      <span class="detail-val" style="color:${delayColor(s.DelayMinutes||0)}">${s.DelayMinutes||0} min</span></div>
+    <div class="detail-row"><span class="detail-key">Risk</span>
+      <span class="detail-val" style="color:${risk.color}">${risk.label}</span></div>
+    <div class="detail-row"><span class="detail-key">Priority</span><span class="detail-val">${s.Priority}</span></div>
+    <div class="detail-row"><span class="detail-key">Value</span><span class="detail-val">$${parseFloat(s.DeclaredValueUsd).toLocaleString()}</span></div>
+    ${s.Progress !== undefined ? `<div class="detail-row"><span class="detail-key">Progress</span><span class="detail-val">${s.Progress}%</span></div>` : ''}
+  `;
+
+  // Highlight in sidebar
+  document.querySelectorAll('.ship-item').forEach(el => el.classList.remove('active'));
+  const items = document.querySelectorAll('.ship-item');
+  items.forEach(el => {
+    if (el.textContent.includes(id)) el.classList.add('active');
+  });
+}
+
+// ══════════════════════════════════════════════════════════════
+//  UPDATE STATS BAR
+// ══════════════════════════════════════════════════════════════
+function updateStats(shipments) {
+  const total   = shipments.length;
+  const delayed = shipments.filter(s => (s.DelayMinutes||0) > 0).length;
+  const onTime  = total - delayed;
+  const avgSpeed= total > 0
+    ? (shipments.reduce((s,t) => s + (t.SpeedKmh||0), 0) / total).toFixed(1)
+    : 0;
+  const avgDelay= total > 0
+    ? (shipments.reduce((s,t) => s + (t.DelayMinutes||0), 0) / total).toFixed(0)
+    : 0;
+  const otd     = total > 0 ? ((onTime/total)*100).toFixed(0) : 0;
+
+  document.getElementById('stat-total').textContent   = total;
+  document.getElementById('stat-ontime').textContent  = onTime;
+  document.getElementById('stat-delayed').textContent = delayed;
+  document.getElementById('stat-speed').textContent   = avgSpeed;
+  document.getElementById('stat-delay').textContent   = avgDelay;
+  document.getElementById('stat-otd').textContent     = otd + '%';
+}
+
+// ══════════════════════════════════════════════════════════════
+//  UPDATE TICKER
+// ══════════════════════════════════════════════════════════════
+function updateTicker(shipments) {
+  const delayed = shipments.filter(s => (s.DelayMinutes||0) > 60);
+  const msgs = [
+    `${shipments.length} trucks live on network`,
+    ...delayed.map(s =>
+      `🔴 ${s.ShipmentId} delayed ${s.DelayMinutes}min → ${s.DestinationCity} (${s.CarrierId})`
+    ),
+    ...shipments.filter(s => s.MilestoneReached === 'Out for Delivery')
+      .slice(0,3).map(s =>
+        `📦 ${s.ShipmentId} out for delivery → ${s.DestinationCity}`
+      ),
+  ];
+  document.getElementById('ticker-text').textContent =
+    msgs.join('   ·   ');
+}
+
+// ══════════════════════════════════════════════════════════════
+//  MAIN REFRESH LOOP
+// ══════════════════════════════════════════════════════════════
+async function refresh() {
+  try {
+    let shipments;
+
+    if (CONFIG.USE_LIVE_DATA) {
+      shipments = await fetchLiveData();
+    } else {
+      shipments = sim.tick();
+    }
+
+    updateMarkers(shipments);
+    updateSidebar(shipments);
+    updateStats(shipments);
+    updateTicker(shipments);
+
+    const now = new Date().toLocaleTimeString();
+    document.getElementById('last-refresh').textContent =
+      `Last updated: ${now}`;
+
+  } catch (err) {
+    console.error('Refresh error:', err);
+    document.getElementById('last-refresh').textContent =
+      `⚠️ Connection error — retrying...`;
+  }
+}
+
+// ══════════════════════════════════════════════════════════════
+//  BOOT
+// ══════════════════════════════════════════════════════════════
+sim.init(15);     // initialize 15 simulated trucks
+refresh();        // first load immediately
+setInterval(refresh, CONFIG.REFRESH_MS);  // then every 5 seconds
+
+</script>
+</body>
+</html>
